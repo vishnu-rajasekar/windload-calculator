@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+web/dist/
+.cache/
+# Licensed national annex data you digitise from your own copy of the standard. Never commit.
+data/licensed/
+.DS_Store

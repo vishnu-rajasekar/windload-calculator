@@ -1,0 +1,86 @@
+{
+ "code": "EN1991-1-4/CEN",
+ "values": {
+  "vb0": {
+   "value": 22.1,
+   "unit": "m/s",
+   "source": "stated",
+   "note": "from your national annex map"
+  },
+  "terrain_category": {
+   "value": "III",
+   "unit": "",
+   "source": "stated",
+   "note": ""
+  }
+ },
+ "masses": [
+  {
+   "id": "M1",
+   "footprint": [
+    [
+     [
+      0,
+      0
+     ],
+     [
+      18.0,
+      0.0
+     ],
+     [
+      18.0,
+      12.0
+     ],
+     [
+      0.0,
+      12.0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
+   ],
+   "base_m": 0,
+   "floors": 6,
+   "height_m": 18.0
+  }
+ ],
+ "edits": [],
+ "element_area_m2": 5.4,
+ "cpi": [
+  0.2,
+  -0.3
+ ],
+ "north_deg": 90,
+ "parapet_m": 0.0,
+ "panels": [
+  {
+   "id": "P_L00_01",
+   "mass_id": "M1",
+   "surface": "F1",
+   "u0": 0.0,
+   "u1": 3.0,
+   "v0": 0.0,
+   "v1": 3.6
+  },
+  {
+   "id": "P_L00_03",
+   "mass_id": "M1",
+   "surface": "F1",
+   "u0": 6.0,
+   "u1": 9.0,
+   "v0": 0.0,
+   "v1": 3.6
+  },
+  {
+   "id": "P_L04_01",
+   "mass_id": "M1",
+   "surface": "F1",
+   "u0": 0.0,
+   "u1": 3.0,
+   "v0": 14.4,
+   "v1": 18.0
+  }
+ ]
+}

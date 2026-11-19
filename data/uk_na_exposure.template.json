@@ -1,0 +1,31 @@
+{
+  "source": "BS EN 1991-1-4 UK National Annex, Figures NA.7 and NA.8, digitised by <name> on <date> from licensed copy <reference>",
+  "ce": {
+    "note": "Figure NA.7: exposure factor c_e(z). Rows: z - h_dis in m (ascending). Columns: distance upwind to shoreline in km (ascending).",
+    "z": [2, 5, 10, 20, 50, 100, 200],
+    "x": [0, 2, 10, 100],
+    "values": [
+      [null, null, null, null],
+      [null, null, null, null],
+      [null, null, null, null],
+      [null, null, null, null],
+      [null, null, null, null],
+      [null, null, null, null],
+      [null, null, null, null]
+    ]
+  },
+  "ceT": {
+    "note": "Figure NA.8: town correction c_e,T. Rows: z - h_dis in m. Columns: distance inside town terrain in km.",
+    "z": [2, 5, 10, 20, 50, 100, 200],
+    "x": [0.1, 0.3, 1, 3, 10, 20],
+    "values": [
+      [null, null, null, null, null, null],
+      [null, null, null, null, null, null],
+      [null, null, null, null, null, null],
+      [null, null, null, null, null, null],
+      [null, null, null, null, null, null],
+      [null, null, null, null, null, null],
+      [null, null, null, null, null, null]
+    ]
+  }
+}
