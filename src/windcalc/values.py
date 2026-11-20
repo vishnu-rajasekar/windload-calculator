@@ -11,7 +11,8 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
 # stated   : typed by the user (or their licensed copy of the standard)
-# inferred : read from public data (the note names the dataset)
+# inferred : read for the site's location from data: public datasets or your map layers
+#            (the note names the dataset or layer)
 # assumed  : a code default or a cautious engineering default
 # derived  : calculated here from other values
 # missing  : needed but not available; dependent results are missing too

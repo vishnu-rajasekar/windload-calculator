@@ -100,3 +100,71 @@
 .issue-row p{margin:0;color:#5b6670;line-height:1.4}
 .legend-ramp{display:flex;align-items:center;gap:6px;font:400 8px 'IBM Plex Mono',monospace}
 .legend-ramp i{width:90px!important;height:6px!important}
+
+/* Map layers: a code input read from a map at the site */
+.map-hit{border:1px solid #f6c9b0;background:#fff8f4;border-radius:6px;padding:9px 10px;margin:0 0 10px}
+.map-hit div{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.map-hit span{font:500 10px 'IBM Plex Mono',monospace;color:#7b858f}
+.map-hit strong{font:500 14px 'IBM Plex Mono',monospace;color:var(--ink)}
+.map-hit small{display:block;font-size:9px;color:#8c949d;line-height:1.5;margin-top:3px}
+.map-hit .scope-note.warn{margin:6px 0 0}
+.map-layer{display:flex;align-items:center;gap:4px;padding:7px 0;border-bottom:1px solid #f0f1f2}
+.map-layer>label{display:flex;align-items:flex-start;gap:8px;flex:1;min-width:0;cursor:pointer}
+.map-layer>label input{margin-top:2px}
+.map-layer>label span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.map-layer strong{font-size:10.5px;font-weight:550;color:var(--ink)}
+.map-layer small{font:400 8.5px 'IBM Plex Mono',monospace;color:#8c949d;overflow-wrap:anywhere}
+.map-layer.other strong{color:#8c949d}
+.map-layer .icon-button{width:26px;height:26px}
+.map-import-open{margin-top:10px}
+.map-import{border:1px solid #e6e7e9;border-radius:6px;padding:10px;margin-top:10px;background:#fff}
+.map-import .file-button{width:100%;justify-content:center;margin-bottom:6px}
+.map-import .field input[type=text]{width:158px;height:26px;border:1px solid #e4e6e8;border-radius:4px;padding:0 6px;font-size:10px;color:#4e5965}
+.map-import .field.stacked{flex-direction:column;align-items:stretch}
+.map-import textarea{width:100%;border:1px solid #e4e6e8;border-radius:4px;padding:6px;font:inherit;font-size:10px;color:#4e5965;resize:vertical}
+.map-folder{margin:4px 0 10px}
+.map-folder button{display:flex;flex-direction:column;align-items:center;gap:1px}
+.map-folder small{font-size:8px;color:#a1a8af}
+.map-legend{margin-top:4px}
+
+/* Coverage page: what the tool can do in each country */
+.coverage-page{position:relative;height:calc(100dvh - 62px);min-height:380px;background:#f4f5f6}
+.coverage,.coverage-map{position:absolute;inset:0}
+.coverage-map .maplibregl-ctrl-top-right{top:12px;right:12px}
+.coverage-panel{position:absolute;top:16px;left:16px;width:320px;max-width:calc(100% - 32px);max-height:calc(100% - 32px);overflow:auto;background:#fffffff2;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #2c32391a;padding:16px}
+.coverage-panel h2{font-size:17px;font-weight:550;margin:4px 0 12px}
+.coverage-tabs{margin-bottom:10px}
+.coverage-tabs button{font-size:9.5px;padding:6px 2px}
+.coverage-summary{font-size:10px;color:#6f7a85;line-height:1.5;margin:0 0 10px}
+.coverage-item{display:grid;grid-template-columns:18px 1fr;gap:9px;padding:7px 0;border-top:1px solid #f0f1f2}
+.coverage-item>i{width:18px;height:12px;border-radius:2px;margin-top:2px;border:1px solid #e3e5e7}
+.coverage-item>i.hatched{background:repeating-linear-gradient(45deg,#EA560D99 0 2px,#fff 2px 6px)!important}
+.coverage-item strong{display:flex;justify-content:space-between;font-size:10.5px;font-weight:550;color:var(--ink)}
+.coverage-item strong span{font:500 10px 'IBM Plex Mono',monospace;color:#7b858f}
+.coverage-item small{display:block;font-size:9px;color:#8c949d;line-height:1.45;margin-top:2px}
+.coverage-tip{position:absolute;pointer-events:none;background:#31383f;color:#fff;border-radius:5px;padding:6px 9px;font-size:10px;display:flex;flex-direction:column;gap:2px;z-index:5}
+.coverage-tip span{color:#f4b48f;font-size:9px}
+.coverage-card{position:absolute;top:16px;right:56px;width:320px;max-width:calc(100% - 32px);max-height:calc(100% - 32px);overflow:auto;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #2c32391a;padding:16px}
+.coverage-card-head{display:flex;justify-content:space-between;align-items:flex-start}
+.coverage-card h3{font-size:18px;font-weight:550;margin:2px 0 10px}
+.coverage-card dl{display:grid;grid-template-columns:72px 1fr;gap:10px 10px;margin:0 0 14px;font-size:10px}
+.coverage-card dt{color:#8c949d}
+.coverage-card dd{margin:0;color:var(--ink);display:flex;flex-direction:column;gap:3px;min-width:0}
+.coverage-card dd code{font:500 9.5px 'IBM Plex Mono',monospace;color:#5b6670}
+.coverage-card dd small{font-size:9px;color:#8c949d;line-height:1.45}
+.coverage-layer{display:flex;flex-direction:column;gap:1px}
+@media(max-width:740px){.coverage-panel{top:auto;bottom:16px;max-height:45%}.coverage-card{right:16px;top:16px;max-height:45%}}
+/* Results that do not match the inputs on screen: fade only if the update takes a moment, so quick edits do not flicker. */
+.results-tray .tray-body>.result-section{transition:opacity .2s}
+.results-stale .tray-body>.result-section{opacity:.5;transition:opacity .2s .4s}
+.stale-banner{margin:0;padding:8px 17px;font-size:9px;color:#5b6670;background:#f4f4f5;border-bottom:1px solid var(--line)}
+.viewer-heading p .stale-note{font-weight:500;color:#EA560D}
+.zone-table tbody tr{cursor:pointer}
+.zone-table tbody tr:hover td{background:#f7f8f8}
+.zone-table tbody tr.selected td{background:#fff8d6}
+.zone-pick{font:600 9.5px 'IBM Plex Mono',monospace;color:var(--ink);padding:1px 6px;border:1px solid #e2e4e7;border-radius:3px;background:#fff}
+.zone-pick[aria-pressed=true]{border-color:#c9a800;background:#ffd400}
+/* Phone: only one tray at a time (App.tsx), and it starts below the tray switches so they stay reachable. */
+@media(max-width:700px){.workflow-workspace .tray{top:50px}}
+.pick-hint{margin:0;padding:12px 17px 0}
+.tray-pad{padding:10px 17px 0}

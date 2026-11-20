@@ -12,11 +12,14 @@ sector could be category IV (WorldCover cannot see building heights).
 These are first estimates for an engineer to confirm, not survey results. The user can
 override any of them.
 
-Method (docs/SITE_INFERENCE.md has the detail):
+Method (docs/ARCHITECTURE.md, "Site inference", has the detail):
   - land cover is sampled in each 30 degree wedge, in rings 0-250, 250-500, 500-1000 and
     1000-2000 m. Each class has a typical roughness length z0; a ring's z0 is the log-average.
   - the sector category follows EN 1991-1-4 Annex A.2: the smoother category is used if it
     lies within 1 km upwind (within 2 km for category 0, the sea).
+  - averaging can hide a smoother area (a park or a lake among buildings), so before any
+    averaging each sector is also searched for one connected smoother area covering at least
+    10% of the sector within that distance. Annex A.2 lets only smaller areas be ignored.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ import json
 import math
 import os
 import zipfile
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import httpx
 import numpy as np
@@ -42,7 +45,7 @@ from .sources import (
     cache_dir,
 )
 
-INFER_VERSION = "site-infer/0.1.0"
+INFER_VERSION = "site-infer/0.2.0"
 EARTH_R = 6371008.8
 
 # ESA WorldCover class -> (name, typical roughness length z0 in m)
@@ -68,6 +71,12 @@ CAT_LIMITS = [(math.sqrt(0.003 * 0.01), "0"), (math.sqrt(0.01 * 0.05), "I"),
 ORDER = ["0", "I", "II", "III", "IV"]
 RINGS = [(25.0, 250.0), (250.0, 500.0), (500.0, 1000.0), (1000.0, 2000.0)]
 TOWN_MAX_KM = 20.0
+# Annex A.2: "small areas (less than 10% of the area under consideration) with deviating
+# roughness may be ignored". The area under consideration is taken as the sector's wedge out to
+# the distance that counts: 1 km for categories I to III, 2 km for the sea (category 0).
+SMALL_AREA = 0.10
+NEAR_M = 1000.0
+SEA_NEAR_M = 2000.0
 SHORE_MAX_KM = 100.0
 
 
@@ -82,19 +91,25 @@ def offset(lat: float, lon: float, bearing_deg: float, dist_m: float) -> Tuple[f
     return lat + math.degrees(dlat), lon + math.degrees(dlon)
 
 
-def wedge_points(lat: float, lon: float, sector: int, r0: float, r1: float, step: float = 20.0
-                 ) -> List[Tuple[float, float]]:
-    """Sample points in the wedge of a 30 degree sector between two radii. Spacing ~step m."""
-    pts = []
+def wedge_samples(sector: int, r0: float, r1: float, step: float = 20.0
+                  ) -> List[Tuple[float, float, float]]:
+    """Sample spots in the wedge of a 30 degree sector between two radii, spacing about step m.
+    Each is (bearing in degrees, distance in m, ground area it stands for in m2)."""
+    out = []
     centre = sector * 30.0
     r = r0 + step / 2
     while r < r1:
         n_ang = max(3, int(math.radians(30.0) * r / step))
         for i in range(n_ang):
-            a = centre - 15.0 + 30.0 * (i + 0.5) / n_ang
-            pts.append(offset(lat, lon, a, r))
+            out.append((centre - 15.0 + 30.0 * (i + 0.5) / n_ang, r, step * math.radians(30.0) * r / n_ang))
         r += step
-    return pts
+    return out
+
+
+def wedge_points(lat: float, lon: float, sector: int, r0: float, r1: float, step: float = 20.0
+                 ) -> List[Tuple[float, float]]:
+    """Sample points (lat, lon) in the wedge of a 30 degree sector between two radii."""
+    return [offset(lat, lon, b, r) for b, r, _ in wedge_samples(sector, r0, r1, step)]
 
 
 def category_of(z0: float) -> str:
@@ -102,6 +117,65 @@ def category_of(z0: float) -> str:
         if z0 < limit:
             return cat
     return "IV"
+
+
+def _neighbours(bearing: np.ndarray, dist: np.ndarray, step: np.ndarray) -> List[np.ndarray]:
+    """For each sample spot, the spots next to it (closer than 1.5 sample spacings)."""
+    b = np.radians(bearing)
+    x, y = dist * np.sin(b), dist * np.cos(b)
+    gap = np.hypot(x[:, None] - x[None, :], y[:, None] - y[None, :])
+    near = gap <= 1.5 * np.maximum(step[:, None], step[None, :])
+    np.fill_diagonal(near, False)
+    return [np.nonzero(row)[0] for row in near]
+
+
+def _largest_area(mask: np.ndarray, area: np.ndarray, nbrs: List[np.ndarray]) -> Tuple[float, float]:
+    """Largest connected group of spots where mask is true: (its area in m2, its nearest distance index)."""
+    seen = np.zeros(len(mask), dtype=bool)
+    best, best_first = 0.0, -1
+    for start in np.nonzero(mask)[0]:
+        if seen[start]:
+            continue
+        seen[start] = True
+        group, stack = [start], [start]
+        while stack:
+            i = stack.pop()
+            for j in nbrs[i]:
+                if mask[j] and not seen[j]:
+                    seen[j] = True
+                    group.append(j)
+                    stack.append(j)
+        a = float(area[group].sum())
+        if a > best:
+            best, best_first = a, int(min(group))
+    return best, best_first
+
+
+def smoother_area(bearing: Sequence[float], dist: Sequence[float], area: Sequence[float],
+                  step: Sequence[float], cats: Sequence[str], base: str) -> Optional[Dict]:
+    """Annex A.2 for one sector, before any averaging.
+
+    Spots are given by bearing (deg), distance (m), the ground area each stands for (m2), the
+    sample spacing (m) and the Table 4.1 category of the land cover at that spot. Returns the
+    smoothest category, smoother than `base`, that covers one connected area of at least
+    SMALL_AREA of the sector within reach (NEAR_M, or SEA_NEAR_M for the sea), or None.
+    Scattered smoother spots that never join up into such an area are small areas and are ignored.
+    """
+    dist_a = np.asarray(dist, dtype=float)
+    area_a = np.asarray(area, dtype=float)
+    rank = np.array([ORDER.index(c) for c in cats])
+    nbrs = _neighbours(np.asarray(bearing, dtype=float), dist_a, np.asarray(step, dtype=float))
+    for k in range(ORDER.index(base)):
+        reach = SEA_NEAR_M if ORDER[k] == "0" else NEAR_M
+        inside = dist_a < reach
+        total = float(area_a[inside].sum())
+        if total <= 0:
+            continue
+        got, first = _largest_area(inside & (rank <= k), area_a, nbrs)
+        if got >= SMALL_AREA * total:
+            return {"category": ORDER[k], "share": round(got / total, 3), "from_m": round(float(dist_a[first]), 1),
+                    "within_m": reach}
+    return None
 
 
 # ------------------------------------------------------------------ elevation
@@ -128,6 +202,15 @@ def _tile_name(lat: float, lon: float) -> str:
     return "%s%02d%s%03d" % ("N" if la >= 0 else "S", abs(la), "E" if lo >= 0 else "W", abs(lo))
 
 
+def _tile_status(url: str) -> int:
+    """HTTP status of a land cover tile; 0 if the server could not be reached."""
+    try:
+        with httpx.Client(timeout=20, headers={"User-Agent": USER_AGENT}) as c:
+            return c.head(url).status_code
+    except httpx.HTTPError:
+        return 0
+
+
 def sample_landcover(points: List[Tuple[float, float]], decimate: int = 1) -> np.ndarray:
     """WorldCover class at each point. Reads only the needed window of each 3x3 degree tile
     over HTTP (cloud-optimised GeoTIFF). decimate > 1 reads a coarser overview."""
@@ -144,10 +227,15 @@ def sample_landcover(points: List[Tuple[float, float]], decimate: int = 1) -> np
     with env:
         for tile, idx in tiles.items():
             sub = pts[idx]
+            url = WORLDCOVER_URL.format(tile=tile)
             try:
-                src = rasterio.open("/vsicurl/" + WORLDCOVER_URL.format(tile=tile))
+                src = rasterio.open("/vsicurl/" + url)
             except rasterio.errors.RasterioIOError:
-                out[idx] = 0  # no tile: open ocean
+                # WorldCover has no tile over open ocean, and the bucket answers 404 for it. Any other
+                # failure (timeout, server error) must not turn into "water": raise, so terrain is missing.
+                if _tile_status(url) != 404:
+                    raise
+                out[idx] = 0
                 continue
             with src:
                 pad = 0.001
@@ -281,12 +369,14 @@ def infer_site(lat: float, lon: float, use_cache: bool = True) -> Dict:
 
     # --- land cover by sector and ring
     try:
-        pts, owner = [], []
+        pts, owner, spots = [], [], []
         for s in range(SECTORS):
             for ri, (r0, r1) in enumerate(RINGS):
-                p = wedge_points(lat, lon, s, r0, r1, step=20.0 if r1 <= 500 else 40.0)
-                pts.extend(p)
-                owner.extend([(s, ri)] * len(p))
+                step = 20.0 if r1 <= 500 else 40.0
+                w = wedge_samples(s, r0, r1, step=step)
+                pts.extend(offset(lat, lon, b, r) for b, r, _ in w)
+                spots.extend((b, r, a, step) for b, r, a in w)
+                owner.extend([(s, ri)] * len(w))
         classes = sample_landcover(pts)
         try:
             import shapely
@@ -301,7 +391,9 @@ def infer_site(lat: float, lon: float, use_cache: bool = True) -> Dict:
         z0 = np.where(water & on_land, 0.01, z0)  # inland water: category I (lakes)
         built = classes == BUILT
         owner_arr = np.array(owner)
-        cats, terrain_uk, sector_detail = [], [], []
+        spot_arr = np.array(spots, dtype=float)
+        spot_cat = [category_of(float(z)) for z in z0]
+        cats, terrain_uk, sector_detail, patches = [], [], [], []
         for s in range(SECTORS):
             ring_cats, ring_info = [], []
             for ri in range(len(RINGS)):
@@ -319,22 +411,40 @@ def infer_site(lat: float, lon: float, use_cache: bool = True) -> Dict:
             cat = min(near, key=ORDER.index)
             if ring_cats[3] == "0":
                 cat = "0"
+            # Averaging can hide one smoother area among rougher land: look for it spot by spot.
+            ms = np.nonzero(owner_arr[:, 0] == s)[0]
+            patch = smoother_area(spot_arr[ms, 0], spot_arr[ms, 1], spot_arr[ms, 2], spot_arr[ms, 3],
+                                  [spot_cat[i] for i in ms], cat)
+            if patch:
+                patches.append((s * 30, cat, patch))
+                cat = patch["category"]
             cats.append(cat)
             near_built = np.mean([ri["built"] for ri in ring_info[:3]])
             near_water = ring_info[0]["water"]
             terrain_uk.append("sea" if near_water > 0.5 else "town" if near_built >= 0.5 else "country")
-            sector_detail.append({"sector_deg": s * 30, "category": cat, "rings": ring_info})
+            sector_detail.append({"sector_deg": s * 30, "category": cat, "rings": ring_info,
+                                  "smoother_area": patch})
         detail["sectors"] = sector_detail
         values["terrain_category"] = Value(cats, "", "inferred", "%s; EN 1991-1-4 Table 4.1 and Annex A.2"
                                            % SOURCES["landcover"]["name"])
         values["terrain_uk"] = Value(terrain_uk, "", "inferred", SOURCES["landcover"]["name"])
         smoother = [sd["sector_deg"] for c, sd in zip(cats, sector_detail)
-                    if ORDER.index(c) < ORDER.index(sd["rings"][0]["category"])]
+                    if ORDER.index(c) < ORDER.index(sd["rings"][0]["category"]) and not sd["smoother_area"]]
         if smoother:
             issues.append(Issue("check", "Sectors %s are smoother than the land right next to the site, because "
                                 "water or open land lies within 1 km upwind (Annex A.2 smoother-upwind rule). "
                                 "Check whether that strip is wide enough to matter; a narrow river may not be."
                                 % ", ".join("%03d" % d for d in smoother), "EN 1991-1-4 A.2"))
+        if patches:
+            issues.append(Issue("check", "Sectors %s use a smoother category than the average land cover gives, "
+                                "because one connected smoother area covers at least %d%% of the sector within "
+                                "1 km upwind (2 km for the sea), and Annex A.2 lets only smaller areas be ignored. "
+                                "Check it on an aerial photo: if it is really many small plots, the rougher "
+                                "category may be typed instead."
+                                % (", ".join("%03d (%s, was %s: %.0f%% from %.0f m)"
+                                             % (d, p["category"], was, p["share"] * 100, p["from_m"])
+                                             for d, was, p in patches), round(SMALL_AREA * 100)),
+                                "EN 1991-1-4 A.2"))
         if any(c == "III" and sd["rings"][0]["built"] > 0.5 for c, sd in zip(cats, sector_detail)):
             issues.append(Issue("check", "Built-up sectors are inferred as category III. Land cover cannot "
                                 "see building heights: use IV where at least 15% of the area is built with an "

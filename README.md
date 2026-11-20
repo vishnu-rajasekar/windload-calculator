@@ -11,32 +11,48 @@ The look follows CurtainWallFrameSizer. The massing model follows Multitude.
 
 ## Run
 
+Two terminals, both started in this folder. Install once:
+
 ```sh
-uv sync --extra site --extra api          # Python 3.12, once
-uv run uvicorn windcalc.api.app:app --port 8010
-cd web && npm install && npm run dev       # http://127.0.0.1:5180
+uv sync --extra site --extra api
+npm install --prefix web
 ```
+
+Terminal 1, the API (does the calculations, no pages of its own):
+
+```sh
+uv run uvicorn windcalc.api.app:app --port 8010
+```
+
+Terminal 2, the app:
+
+```sh
+cd web && npm run dev
+```
+
+Then open http://127.0.0.1:5180. The API's own address, http://127.0.0.1:8010, only lists the API and links to the app.
 
 Tests: `uv run pytest` (core and API). Web type check: `cd web && npm run check`.
 
-The basic wind velocity (vb,0, or vb,map in the UK) is always typed by you from the wind map in your copy of the national annex. Those maps are part of the licensed standard, so the tool does not ship them and never guesses them. See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
+The basic wind velocity (vb,0, or vb,map in the UK) comes from the wind map in the national annex. Those maps are part of the licensed standard, so the tool does not ship them and never guesses them. For France and Germany the app reads it automatically from official open data at every site you pick. Elsewhere you type it, or add a map layer from your own copy. See [docs/MAP_LAYERS.md](docs/MAP_LAYERS.md) and [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
 
 ## Parts
 
 | Folder | What it is | Needs |
 | --- | --- | --- |
-| `src/windcalc/` (core) | values with sources, massing (Multitude shape), code modules, study and envelope | Python standard library only, so it also runs inside Rhino 8 |
+| `src/windcalc/` (core) | values with sources, massing (Multitude shape), code modules, study and envelope, map layer lookup | Python standard library only, so it also runs inside Rhino 8 |
 | `src/windcalc/codes/` | one module per code; `en1991_1_4/` holds the EN code and its national annexes | core |
-| `src/windcalc/site/` | site inference from public data, address search | httpx, numpy, rasterio, shapely, pyshp |
+| `src/windcalc/site/` | site inference from public data, map layers (automatic for France and Germany), country outlines, address search | httpx, numpy, rasterio, shapely, pyproj, pyshp, openpyxl |
 | `src/windcalc/api/` | HTTP API, the one door for every client | FastAPI |
 | `web/` | React + TypeScript workspace (map, profiles, 3D zones) | Node 22 |
 | `clients/rhino/` | Rhino 8 script: export masses, compute in Rhino, bake results | Rhino 8 |
 
-More: [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md), [result contract and CurtainWallFrameSizer hookup](docs/CONTRACT.md), [decisions](docs/DECISIONS.md).
+More: [map layers](docs/MAP_LAYERS.md), [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md), [result contract and CurtainWallFrameSizer hookup](docs/CONTRACT.md), [decisions](docs/DECISIONS.md).
 
 ## What it does not do yet
 
-- Basic wind velocity maps (licensed; typed by the user).
+- Wind maps for the UK and India. France and Germany are read automatically from official open data. The UK and India maps exist only in the licensed standards, so for now vb,map and Vb are typed ([why](docs/MAP_LAYERS.md)).
+- IS 875 (Part 3):2015. Planned next; it needs the tables from a licensed copy.
 - UK exposure factors from Figures NA.7 and NA.8 (charts in the licensed NA; the UK path stops at qb until you digitise them).
 - Orography (hills): flagged from elevation data, not calculated.
 - Pitched, curved or free-form roofs, non-rectangular plans, groups of buildings: reported as outside the code method. These are what the CFD phase is for.

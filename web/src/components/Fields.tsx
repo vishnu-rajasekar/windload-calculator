@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useId,useState} from 'react';
 import type {Param,Source,Val} from '../api';
 import {SECTOR_LABELS} from '../api';
 import {TERRAIN_COLORS} from './SiteMap';
@@ -29,10 +29,12 @@ function SectorField({param,value,onChange}:{param:Param;value:Val;onChange:(v:V
   const list:unknown[]=Array.isArray(value.value)?value.value as unknown[]:Array(12).fill(value.value);
   const set=(i:number,x:unknown)=>{const next=[...list];next[i]=x;onChange({value:next,unit:param.unit,source:'stated',note:'edited by user'});};
   const setAll=(x:unknown)=>onChange({value:Array(12).fill(x),unit:param.unit,source:'stated',note:'same in all sectors'});
-  return <div className="sector-field">
-    <div className="sector-head"><span>{param.label}{param.unit&&` / ${param.unit}`}</span><SourceTag source={value.source} note={value.note}/></div>
+  const id=useId();
+  // A named group, so each sector box is read out with its parameter, not only its bearing.
+  return <div className="sector-field" role="group" aria-labelledby={id}>
+    <div className="sector-head"><span id={id}>{param.label}{param.unit&&` / ${param.unit}`}</span><SourceTag source={value.source} note={value.note}/></div>
     <div className="sector-grid">{SECTOR_LABELS.map((label,i)=><label key={label} className="sector-cell"><small>{label}</small>
-      {param.choices.length?<select value={list[i]===null||list[i]===undefined?'':String(list[i])} style={{borderLeftColor:TERRAIN_COLORS[String(list[i])]??'#e4e6e8'}} onChange={e=>set(i,e.target.value||null)}><option value="">—</option>{param.choices.map(c=><option key={c}>{c}</option>)}</select>
+      {param.choices.length?<select aria-label={`${param.label} ${label}`} value={list[i]===null||list[i]===undefined?'':String(list[i])} style={{borderLeftColor:TERRAIN_COLORS[String(list[i])]??'#e4e6e8'}} onChange={e=>set(i,e.target.value||null)}><option value="">—</option>{param.choices.map(c=><option key={c}>{c}</option>)}</select>
       :<DraftNumber value={typeof list[i]==='number'?list[i] as number:null} onCommit={n=>set(i,n)} label={`${param.label} ${label}`}/>}</label>)}</div>
     {param.choices.length>0&&<div className="sector-all">Set all<span>{param.choices.map(c=><button key={c} onClick={()=>setAll(c)}>{c}</button>)}</span></div>}
   </div>;

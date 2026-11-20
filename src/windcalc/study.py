@@ -158,6 +158,13 @@ def run_study(code_key: str, site: Dict[str, Value], masses: Sequence[Mass],
             for i in dr.derivation.issues:
                 if not any(x.message == i.message for x in issues):
                     issues.append(i)
+        outside = sorted({i.message for dr in dirs for i in dr.derivation.issues if i.level == "outside_scope"})
+        if outside:
+            # Outside the code method: no numbers, so no client (panel query, export) can use them.
+            blocks_out.append({"mass_id": m.id, "in_scope": False, "reason": " ".join(outside),
+                               "corners": [list(c) for c in block.corners], "base_m": block.base_m,
+                               "height_m": block.height_m})
+            continue
         blocks_out.append({
             "mass_id": m.id,
             "in_scope": True,
@@ -212,8 +219,23 @@ def panel_pressure(study: Dict[str, Any], mass_id: str, surface: str,
     """Governing net pressures for a panel (a rectangle on one face): the worst envelope cell
     it touches. This is the call a facade tool makes for each panel."""
     blk = next((b for b in study["blocks"] if b["mass_id"] == mass_id), None)
-    if blk is None or not blk.get("in_scope"):
-        return {"w_max": None, "w_min": None, "reason": "mass not found or outside code scope"}
+    if blk is None:
+        return {"w_max": None, "w_min": None, "reason": "mass %r not found" % mass_id}
+    if not blk.get("in_scope"):
+        return {"w_max": None, "w_min": None, "reason": "outside the code method: %s" % blk.get("reason", "")}
+    faces = {f["id"]: f["length_m"] for f in blk["faces"]}
+    if surface == "R":
+        umax, vmax = faces["F1"], faces["F2"]
+    elif surface in faces:
+        umax, vmax = faces[surface], blk["height_m"]
+    else:
+        return {"w_max": None, "w_min": None, "reason": "unknown surface %r (F1 to F4 or R)" % surface}
+    tol = 1e-6
+    if not (u0 < u1 and v0 < v1):
+        return {"w_max": None, "w_min": None, "reason": "panel extents must have u0 < u1 and v0 < v1"}
+    if u0 < -tol or v0 < -tol or u1 > umax + tol or v1 > vmax + tol:
+        return {"w_max": None, "w_min": None, "reason": "panel reaches outside %s (u 0 to %.3f m, v 0 to %.3f m)"
+                % (surface, umax, vmax)}
     hits = [c for c in blk["envelope"] if c["surface"] == surface
             and c["u0"] < u1 - 1e-6 and c["u1"] > u0 + 1e-6 and c["v0"] < v1 - 1e-6 and c["v1"] > v0 + 1e-6]
     if not hits:

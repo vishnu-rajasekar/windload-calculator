@@ -7,10 +7,13 @@
 | Coastline | Natural Earth 1:10m land polygons | public domain | Coast position good to about 1 km. Downloaded once into `.cache/`. |
 | Address search | OpenStreetMap Nominatim | ODbL, (c) OpenStreetMap contributors | Only on a user's search or click. One request per second at most. The user agent names the software, never the user. |
 | Base map | OpenFreeMap (Positron style), OpenStreetMap data | ODbL | Same tile source family as Multitude. |
+| Country outlines (coverage page) | Natural Earth 1:50m admin 0 countries | public domain | Downloaded once into `.cache/`. |
+| vb,0 France | AREP L'hypercube EC1 GeoJSON (NF EN 1991-1-4/NA zones) | Licence Ouverte 2.0 | Automatic map layer. |
+| vb,0 Germany | DIBt list of wind zones by administrative area (2 June 2022) on BKG VG2500 Kreis outlines | DIBt published list; BKG dl-de/by-2-0, (c) GeoBasis-DE / BKG | Automatic map layer, per Kreis, highest zone where the list splits a Kreis. |
 
 ## What is not shipped, and why
 
-**Wind maps (vb,0 or vb,map).** These are figures in each national annex, which is a licensed standard (BSI, NSAI, DIN, BIS ...). Tools like the Dlubal map have their own licences. Copying or digitising those maps into this project is not covered by a normal user licence, so the user types the value from their own copy. Later, an open extreme wind dataset (for example DTU's 50 year return wind atlas, CC BY 4.0) could show a rough check value next to it, clearly labelled as not the code value.
+**Wind maps (vb,0 or vb,map).** These are figures in each national annex, which is a licensed standard (BSI, NSAI, DIN, BIS ...). Tools like the Dlubal map have their own licences. Copying or digitising those maps into this project is not covered by a normal user licence, so none are shipped. You can trace the map from your own copy into a map layer in `data/licensed/maps/` (ignored by git); the app then reads the value at every site. See [MAP_LAYERS.md](MAP_LAYERS.md). Later, an open extreme wind dataset (for example DTU's 50 year return wind atlas, CC BY 4.0) could show a rough check value next to it, clearly labelled as not the code value.
 
 **UK exposure factor charts (Figures NA.7 and NA.8).** Same reason. If your licence allows it for your own use, digitise the charts into `data/licensed/uk_na_exposure.json` (git ignores that folder). The format is in `data/uk_na_exposure.template.json`: rows by effective height z, columns by distance (km to the shore for ce, km inside town for ce,T), values read from the charts. The UK path then completes qp and records "stated" with your source note.
 

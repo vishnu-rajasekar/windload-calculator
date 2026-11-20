@@ -5,6 +5,8 @@ import {api,fmt,rectangle} from '../api';
 import {ConfigSection,IconButton} from './Controls';
 import {DraftNumber,ParamField} from './Fields';
 import {Icon} from './Icon';
+import {MapLayers} from './MapLayers';
+import type {MapsState} from './MapLayers';
 
 export type Step='site'|'profile'|'massing'|'zones'|'export';
 export const WORKFLOW:[Step,string][]=[['site','Site'],['profile','Wind profile'],['massing','Massing'],['zones','Zone pressures'],['export','Export']];
@@ -16,10 +18,10 @@ interface Props {
   codes:CodeInfo[];planned:Planned[];codeKey:string;onCode:(key:string)=>void;
   lat:number;lon:number;address:Address|null;onLocation:(lat:number,lon:number)=>void;
   values:Record<string,Val>;onValue:(key:string,v:Val)=>void;inferring:boolean;inferError:string;onInfer:()=>void;
-  profileHeight:number;onProfileHeight:(h:number)=>void;profileDir:number|null;onProfileDir:(d:number|null)=>void;
+  profileHeight:number;onProfileHeight:(h:number)=>void;profileAuto:boolean;tallest:number|null;onProfileAuto:()=>void;profileDir:number|null;onProfileDir:(d:number|null)=>void;
   baseMasses:Mass[];edits:Edit[];onEdits:(e:Edit[])=>void;onImport:(masses:Mass[],north?:number)=>void;study:Study|null;
   options:Options;onOptions:(o:Options)=>void;direction:number;onDirection:(d:number)=>void;
-  onExport:()=>void;onExportPanels:()=>void;onNotify:(m:string)=>void;
+  onExport:()=>void;exportReady:boolean;onExportPanels:()=>void;onNotify:(m:string)=>void;maps:MapsState;
 }
 
 export function LeftTray(props:Props){
@@ -33,13 +35,16 @@ export function LeftTray(props:Props){
       {step==='site'&&<SiteInputs {...props} code={code} values={values}/>}
       {step==='profile'&&<div className="setup-content">
         <label className="field">Structure height<span className="number-field"><DraftNumber label="Structure height" value={props.profileHeight} onCommit={n=>n&&n>0&&props.onProfileHeight(n)} step={0.5}/><span>m</span></span></label>
+        {props.profileAuto?<p className="scope-note">Follows the tallest mass. Type a height to fix it.</p>
+          :<button className="text-button" onClick={props.onProfileAuto} disabled={props.tallest===null}>{props.tallest===null?'No masses to follow yet':`Follow the tallest mass (${fmt(props.tallest,1)} m)`}<Icon name="reset"/></button>}
         <label className="field">Wind direction<select value={props.profileDir===null?'all':String(props.profileDir)} onChange={e=>props.onProfileDir(e.target.value==='all'?null:Number(e.target.value))}><option value="all">Most onerous</option>{Array.from({length:12},(_,i)=><option key={i} value={i*30}>From {String(i*30).padStart(3,'0')}°</option>)}</select></label>
         <p className="scope-note">The profile uses the smoothest terrain and largest directional factor within ±45° of the direction, or over all directions.</p>
       </div>}
       {step==='massing'&&<MassingInputs {...props}/>}
       {step==='zones'&&<ZoneInputs {...props}/>}
       {step==='export'&&<div className="setup-content">
-        <button className="button primary run-analysis" onClick={props.onExport}><Icon name="download"/>Download study (JSON)</button>
+        <button className="button primary run-analysis" onClick={props.onExport} disabled={!props.exportReady}><Icon name="download"/>Download study (JSON)</button>
+        {!props.exportReady&&<p className="scope-note warn">Export waits for results that match the current inputs. If the last calculation failed, the results tray says why.</p>}
         <button className="button" style={{width:'100%',marginTop:8}} onClick={props.onExportPanels}><Icon name="download"/>Download panel request example</button>
         <div className="definition-card"><strong>CurtainWallFrameSizer</strong><p>Send panels (mass, face, u and v extents) to <code>POST /api/panels</code>. Each panel gets the governing net pressure over the four wind directions, with the direction and zone that caused it. See docs/CONTRACT.md.</p></div>
         <p className="scope-note">Every value carries its source: stated, inferred, assumed, derived or missing. Missing values stay missing in the export.</p>
@@ -67,6 +72,7 @@ function SiteInputs(props:Props&{code:CodeInfo|undefined;values:Record<string,Va
       <button className="text-button" onClick={props.onInfer} disabled={props.inferring}>{props.inferring?'Reading public data…':'Infer terrain, altitude and shoreline again'}<Icon name="reset"/></button>
       {props.inferError&&<p className="form-error" role="alert">{props.inferError}</p>}
     </div>
+    <MapLayers maps={props.maps} code={props.code} codes={props.codes} planned={props.planned} onNotify={props.onNotify}/>
     {[...groups.entries()].map(([group,params])=><ConfigSection key={`${props.codeKey}-${group}`} title={group} open={group!=='Coefficients'}>{params.map(p=><ParamField key={p.key} param={p} value={props.values[p.key]} onChange={v=>props.onValue(p.key,v)}/>)}</ConfigSection>)}
   </>;
 }
@@ -75,7 +81,9 @@ function MassingInputs(props:Props){
   const {edits,onEdits,options,onOptions}=props;
   const boxes=edits.filter(e=>e.kind==='add'&&e.params.box);
   const setBox=(id:string,box:Box)=>onEdits(edits.map(e=>e.id===id?{...e,params:{...e.params,box,footprint:[rectangle(box.x,box.y,box.width,box.depth,box.angle)],height_m:box.height,floors:Math.max(1,Math.round(box.height/options.floorToFloor))}}:e));
-  const addBox=()=>{const n=edits.filter(e=>e.kind==='add').length+props.baseMasses.length+1;const id=`M${n}`;const box:Box={x:0,y:(n-1)*30,width:30,depth:15,height:24,angle:0};
+  // The first unused name: counting masses would reuse a name after a removal, and the core refuses a duplicate.
+  const addBox=()=>{const used=new Set([...props.baseMasses.map(m=>m.id),...edits.filter(e=>e.kind==='add').map(e=>String(e.params.mass_id))]);
+    let n=1;while(used.has(`M${n}`)||edits.some(e=>e.id===`add-M${n}`))n++;const id=`M${n}`;const box:Box={x:0,y:(n-1)*30,width:30,depth:15,height:24,angle:0};
     onEdits([...edits,{id:`add-${id}`,kind:'add',targets:[],params:{mass_id:id,box,footprint:[rectangle(box.x,box.y,box.width,box.depth,box.angle)],height_m:box.height,floors:Math.round(box.height/options.floorToFloor)},note:'Box',enabled:true}]);};
   const importFile=async(file:File)=>{try{const data=JSON.parse(await file.text());const masses:Mass[]=Array.isArray(data)?data:data.masses;if(!Array.isArray(masses)||!masses.every(m=>m.id&&m.footprint&&m.height_m))throw new Error('Expected {"masses":[Mass...]} as written by the Rhino script.');props.onImport(masses,typeof data.north_deg==='number'?data.north_deg:undefined);props.onNotify(`Imported ${masses.length} mass${masses.length===1?'':'es'}.`);}catch(error){props.onNotify(error instanceof Error?error.message:'Import failed.');}};
   const blocks=props.study?.blocks??[];

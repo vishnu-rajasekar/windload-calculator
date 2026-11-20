@@ -240,3 +240,63 @@ def test_uk_annex_uses_digitised_chart_when_given(tmp_path, monkeypatch):
          "cdir": Value(1.0, "-", "stated")}
     p = code.point(s, 10, 0)
     assert p["qp"] == pytest.approx(2.75 * 0.613 * 400, rel=1e-3)
+
+
+# ------------------------------------------------------------------ Codex review cases (2026-11-20)
+
+
+def test_internal_pressure_uses_its_own_reference_height():
+    # 10 x 20 x 30 m block, category II, vb0 25 m/s, 1 m2. Wind on the 10 m face: strips of 10 m (h > 2b).
+    # Lowest windward strip D: w_max = qp(10) x cpe,1 (1.0) - qp(zi = h = 30) x (-0.3)  (7.2.9(7)).
+    m = box_mass("M1", 0, 0, 10, 20, 30)
+    s = run_study(CEN, site(), [m], options=ZoneOptions(element_area_m2=1.0))
+    blk = s["blocks"][0]
+    dr = next(d for d in blk["directions"] if d["b"] == pytest.approx(10))
+    low = min((z for z in dr["zones"] if z["zone"] == "D"), key=lambda z: z["v0"])
+    assert low["ze"] == pytest.approx(10) and low["zi"] == pytest.approx(30)
+    expected = hand_qp(25, "II", 10) * 1.0 - hand_qp(25, "II", 30) * -0.3
+    assert expected == pytest.approx(1281.5, abs=0.2)  # Codex's hand figure
+    assert low["w_max"] == pytest.approx(expected, abs=0.1)
+
+
+@pytest.mark.parametrize("key", ["co", "cseason", "p_annual"])
+def test_cleared_factor_stays_missing(key):
+    code = get_code(CEN)
+    s = site(**{key: Value(None, "-", "missing")})
+    assert code.point(s, 10)["qp"] is None
+    prof = code.profile(s, [10])
+    assert prof.qp == [None] and any(i.level == "missing" for i in prof.derivation.issues)
+
+
+def test_cleared_sector_is_missing_not_an_error():
+    code = get_code(CEN)
+    cdir = [1.0] * 12
+    cdir[3] = None
+    s = site(cdir=Value(cdir, "-", "stated"))
+    assert code.point(s, 10)["qp"] is None  # all sectors are considered when no direction is given
+    assert code.point(s, 10, wind_from=270)["qp"] == pytest.approx(hand_qp(25, "II", 10))  # sector 090 not near
+    cats = ["II"] * 12
+    cats[0] = None
+    assert code.point(site(cat=cats), 10)["qp"] is None
+
+
+def test_typed_zero_seasonal_factor_is_not_replaced_by_one():
+    code = get_code(CEN)
+    assert code.point(site(cseason=Value(0.0, "-", "stated")), 10)["qp"] == 0.0
+
+
+def test_over_200_m_is_outside_scope_with_no_numbers():
+    tall = run_study(CEN, site(), [box_mass("T", 0, 0, 40, 40, 210)])
+    assert tall["blocks"][0]["in_scope"] is False and "200 m" in tall["blocks"][0]["reason"]
+    assert panel_pressure(tall, "T", "F1", 0, 1, 0, 1)["w_max"] is None
+    # 199 m with a 2 m parapet: the roof reference height is 201 m.
+    s = run_study(CEN, site(), [box_mass("P", 0, 0, 40, 40, 199)], parapet_m=2.0)
+    assert s["blocks"][0]["in_scope"] is False
+
+
+def test_panel_must_lie_on_the_face():
+    s = run_study(CEN, site(), [box_mass("M1", 0, 0, 10, 20, 30)])
+    bad = panel_pressure(s, "M1", "F1", -10, 1, 0, 1)
+    assert bad["w_max"] is None and "outside" in bad["reason"]
+    assert panel_pressure(s, "M1", "F1", 2, 1, 0, 1)["w_max"] is None  # u0 > u1
+    assert panel_pressure(s, "M1", "F1", 0, 1, 0, 1)["w_max"] is not None

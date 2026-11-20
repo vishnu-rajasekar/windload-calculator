@@ -1,3 +1,4 @@
+import type {FeatureCollection} from 'geojson';
 // Types mirror the Python contract (src/windcalc). The API owns every number shown here.
 export type Source='stated'|'inferred'|'assumed'|'derived'|'missing';
 export interface Val {value:unknown;unit:string;source:Source;note:string}
@@ -17,13 +18,25 @@ export interface Direction {index:number;wind_from_deg:number;windward:string;b:
 export interface Cell {surface:string;u0:number;u1:number;v0:number;v1:number;w_max:number|null;w_min:number|null;governs_max:string;governs_min:string;polygon:P3[]}
 export interface Face {id:string;length_m:number;normal:[number,number];facing_deg:number;start:[number,number];end:[number,number]}
 export interface Block {mass_id:string;in_scope:boolean;reason?:string;corners?:[number,number][];base_m?:number;height_m?:number;faces?:Face[];directions?:Direction[];envelope?:Cell[]}
-export interface Study {schema:string;method_version:string;code:{key:string;title:string;status:string};units:Record<string,string>;sign:string;input_hash:string;masses:Mass[];blocks:Block[];issues:Issue[];runtime_ms:number}
+export interface Study {schema:string;method_version:string;code:{key:string;title:string;status:string};units:Record<string,string>;sign:string;input_hash:string;inputs:{north_deg:number;parapet_m:number;floor_to_floor:number};masses:Mass[];blocks:Block[];issues:Issue[];runtime_ms:number}
+/** Whether shown results match the inputs on screen: current, still being worked out, or the last try failed. */
+export type Freshness='current'|'pending'|'failed';
 export interface Inferred {values:Record<string,Val>;issues:Issue[];detail:{sectors?:{sector_deg:number;category:string;rings:{ring_m:number[];z0_eff:number;category:string;cover:Record<string,number>;built:number;water:number}[]}[];orography?:{max_slope:number;sector_deg:number;distance_m:number}}}
 export interface Address {label:string;street:string;postcode:string;city:string;country:string;country_code:string}
+// Map layers (src/windcalc/site/maps.py): a code input read from a map at the site. Wind today, seismic later.
+export interface MapLayer {id:string;title:string;hazard:string;kind:'zones'|'contours';codes:string[];parameter:string;unit:string;rule:string;source:string;edition:string;licence:string;value_field:string;label_field:string;folder:'auto'|'licensed'|'open';file:string;features:number;coverage:boolean;values:number[];min:number;max:number;bbox:[number,number,number,number]}
+export interface MapHit {layer:string;title:string;parameter:string;how:string;value:Val;issues:Issue[]}
+export interface MapLookup {code:string;values:Record<string,Val>;issues:Issue[];layers:MapHit[]}
+export interface MapList {layers:MapLayer[];problems:{file:string;errors:string[]}[];folders:Record<string,string>}
+export interface MapImport {layer:unknown;meta:Record<string,unknown>;folder:'licensed'|'open';replace:boolean}
+export interface CoverageTopic {key:'wind'|'maps'|'site'|'seismic';title:string;summary:string;items:{status:string;label:string;help:string}[]}
+export interface CoverageLayer {id:string;title:string;kind:string;parameter:string;unit:string;min:number;max:number;codes:string[];folder:string;source:string}
+export interface CoverageCountry {wind:string;wind_planned:boolean;maps:string;seismic:string;code:{status:string;code:string|null;title:string;note:string;planned:string|null;planned_title:string}|null;wind_layers:CoverageLayer[];seismic_layers:CoverageLayer[];seismic_code:string}
+export interface Coverage {topics:CoverageTopic[];countries:Record<string,CoverageCountry>;counts:Record<string,Record<string,number>>}
 export interface StudyRequest {code:string;values:Record<string,Val>;masses:Mass[];edits:Edit[];element_area_m2:number;cpi:number[];strip_height_m:number|null;north_deg:number;parapet_m:number;floor_to_floor:number}
 
-async function call<T>(path:string,body?:unknown,signal?:AbortSignal):Promise<T>{
-  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal});
+async function call<T>(path:string,body?:unknown,signal?:AbortSignal,method?:string):Promise<T>{
+  const response=await fetch(path,{method:method??(body===undefined?'GET':'POST'),headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal});
   if(!response.ok){let message=`${response.status} ${response.statusText}`;try{const j=await response.json();message=typeof j.detail==='string'?j.detail:JSON.stringify(j.detail);}catch{/* keep status text */}throw new Error(message);}
   return response.json() as Promise<T>;
 }
@@ -34,6 +47,13 @@ export const api={
   infer:(lat:number,lon:number)=>call<Inferred>('/api/site/infer',{lat,lon}),
   search:(q:string)=>call<{label:string;lat:number;lon:number}[]>(`/api/geocode/search?q=${encodeURIComponent(q)}`),
   reverse:(lat:number,lon:number)=>call<Address>(`/api/geocode/reverse?lat=${lat}&lon=${lon}`),
+  maps:()=>call<MapList>('/api/maps'),
+  coverage:()=>call<Coverage>('/api/coverage'),
+  coverageCountries:()=>call<FeatureCollection>('/api/coverage/countries'),
+  mapData:(id:string)=>call<FeatureCollection>(`/api/maps/${encodeURIComponent(id)}`),
+  mapLookup:(lat:number,lon:number,code:string,signal?:AbortSignal)=>call<MapLookup>('/api/maps/lookup',{lat,lon,code},signal),
+  mapImport:(body:MapImport)=>call<MapLayer>('/api/maps/import',body),
+  mapDelete:(id:string)=>call<{deleted:string}>(`/api/maps/${encodeURIComponent(id)}`,undefined,undefined,'DELETE'),
 };
 
 export const SECTOR_LABELS=Array.from({length:12},(_,i)=>String(i*30).padStart(3,'0'));

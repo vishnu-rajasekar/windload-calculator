@@ -64,7 +64,7 @@ class EN1991_1_4(WindCode):
             return [
                 Param("vb_map", "Fundamental basic wind velocity before altitude correction",
                       "v_b,map", "m/s", "number", None, group="Wind velocity",
-                      help="Read from Figure NA.1 of your licensed UK National Annex."),
+                      help="Figure NA.1 of your UK National Annex: typed, or read from a map layer traced from it."),
                 Param("altitude_m", "Site altitude above mean sea level", "A", "m", "number", None,
                       group="Location", inferable=True),
                 Param("terrain_uk", "Terrain by direction", "", "", "sectors", None,
@@ -81,7 +81,8 @@ class EN1991_1_4(WindCode):
             ] + common_tail
         return [
             Param("vb0", "Fundamental basic wind velocity", "v_b,0", "m/s", "number", None,
-                  group="Wind velocity", help="From the wind map in the national annex for the site."),
+                  group="Wind velocity",
+                  help="The national annex wind map at the site: typed, or read from a map layer traced from it."),
             Param("terrain_category", "Terrain category by direction", "", "", "sectors", None,
                   choices=list(TERRAIN_ORDER), group="Terrain", inferable=True,
                   help="Table 4.1, one value per 30 degree upwind sector."),
@@ -120,7 +121,10 @@ class EN1991_1_4(WindCode):
         if vals is None:
             return None
         idx = sectors_near(wind_from) if wind_from is not None else list(range(12))
-        return [vals[i] for i in idx]
+        picked = [vals[i] for i in idx]
+        if any(v is None or v == "" for v in picked):
+            return None  # a cleared sector is missing; dependent results are missing too
+        return picked
 
     def point(self, site: Dict[str, Value], z: float, wind_from: Optional[float] = None,
               d: Optional[Derivation] = None) -> Dict[str, Optional[float]]:
@@ -132,21 +136,24 @@ class EN1991_1_4(WindCode):
 
     def _common_vb(self, site, vb0: Optional[float], wind_from, d) -> Optional[float]:
         cdirs = self._sectors(site, "cdir", wind_from)
-        cdir = max(float(c) for c in cdirs) if cdirs else 1.0
-        cseason = self._num(site, "cseason", d, "Seasonal factor") or 1.0
-        p = self._num(site, "p_annual", d, "Annual probability") or 0.02
-        cprob = _cprob(p, self.a.k_prob, self.a.n_prob)
+        cdir = max(float(c) for c in cdirs) if cdirs else None
+        if cdir is None and d is not None:
+            d.issue("missing", "Directional factor c_dir is needed in every sector considered.")
+        cseason = self._num(site, "cseason", d, "Seasonal factor")
+        p = self._num(site, "p_annual", d, "Annual probability")
+        cprob = _cprob(p, self.a.k_prob, self.a.n_prob) if p is not None else None
         if d is not None:
-            src = self._get(site, "cdir")
+            src, ssrc = self._get(site, "cdir"), self._get(site, "cseason")
             d.add("c_dir", "Directional factor", cdir, "-",
                   "max over sectors within +-45 deg" if wind_from is not None else "max over all sectors",
-                  "%s 4.2(2)P" % REF, src.source if src else "assumed")
+                  "%s 4.2(2)P" % REF, src.source if src else "missing")
             d.add("c_season", "Seasonal factor", cseason, "-", "", "%s 4.2(2)P" % REF,
-                  self._get(site, "cseason").source)
-            d.add("c_prob", "Probability factor", round(cprob, 4), "-",
-                  "((1 - K ln(-ln(1-p))) / (1 - K ln(-ln(0.98))))^n, K=%g n=%g p=%g"
-                  % (self.a.k_prob, self.a.n_prob, p), "%s Expression (4.2)" % REF)
-        if vb0 is None:
+                  ssrc.source if ssrc else "missing")
+            d.add("c_prob", "Probability factor", round(cprob, 4) if cprob is not None else None, "-",
+                  "((1 - K ln(-ln(1-p))) / (1 - K ln(-ln(0.98))))^n, K=%g n=%g p=%s"
+                  % (self.a.k_prob, self.a.n_prob, "%g" % p if p is not None else "missing"),
+                  "%s Expression (4.2)" % REF)
+        if vb0 is None or cdir is None or cseason is None or cprob is None:
             return None
         vb = cdir * cseason * cprob * vb0
         if d is not None:
@@ -168,7 +175,9 @@ class EN1991_1_4(WindCode):
             return out
         cat = min((str(c) for c in cats), key=TERRAIN_ORDER.index)
         z0, zmin = self.a.terrain[cat]
-        co = self._num(site, "co", d, "Orography factor") or 1.0
+        co = self._num(site, "co", d, "Orography factor")
+        if co is None:
+            return out
         kr = 0.19 * (z0 / 0.05) ** 0.07
         zz = max(z, zmin)
         cr = kr * math.log(zz / z0)
@@ -224,6 +233,8 @@ class EN1991_1_4(WindCode):
             d.add("v_b,0", "Fundamental basic wind velocity", round(vb0, 3), "m/s", "v_b,map c_alt",
                   "UK NA Expression (NA.1)")
         vb = self._common_vb(site, vb0, wind_from, d)
+        if vb is None:
+            return out
         qb = 0.5 * self.a.rho * vb * vb
         out.update(vb=vb, qb=qb)
         if d is not None:
@@ -231,7 +242,9 @@ class EN1991_1_4(WindCode):
         types = self._sectors(site, "terrain_uk", wind_from)
         shores = self._sectors(site, "shore_km", wind_from)
         towns = self._sectors(site, "town_km", wind_from)
-        hdis = self._num(site, "hdis_m", d, "Displacement height") or 0.0
+        hdis = self._num(site, "hdis_m", d, "Displacement height")
+        if hdis is None:
+            return out
         if not types or not shores:
             if d is not None:
                 d.issue("missing", "Upwind terrain and distance to the shoreline are needed (UK NA).")
@@ -241,6 +254,11 @@ class EN1991_1_4(WindCode):
         shore = min(float(s) for s in shores)
         town = all(t == "town" for t in types)
         town_km = min(float(t) for t in towns) if (town and towns) else None
+        if town and town_km is None:
+            if d is not None:
+                d.issue("missing", "Distance upwind inside town terrain is needed for the town correction "
+                        "(UK NA Figure NA.8).")
+            return out
         charts = load_licensed(self.a.licensed_file)
         zeff = max(z - hdis, 1.0)
         if d is not None:
@@ -336,21 +354,33 @@ class EN1991_1_4(WindCode):
                     cache[key] = self.point(site, block.base_m + ze, wf)["qp"]
                 return cache[key]
 
-            def make(surface, zone, u0, u1, v0, v1, ze, pairs, label=""):
+            # Internal pressure uses its own reference height: the largest external reference height of
+            # the faces with openings (7.2.9(7)). Openings are not known, so the largest of all is used.
+            zi = h + hp
+            d.add("z_i", "Reference height for internal pressure", round(zi, 3), "m",
+                  "largest z_e (openings not known)", "%s 7.2.9(7)" % REF)
+            if block.base_m + zi > ZMAX:
+                d.issue("outside_scope", "Reference height %.1f m (roof with parapet, above ground) is above "
+                        "200 m, the limit of EN 1991-1-4 (1.1(2), Table 4.1)." % (block.base_m + zi), REF)
+            qi = q_at(zi)
+
+            def make(surface, zone, u0, u1, v0, v1, ze, pairs, label="", zi=zi, qi=qi):
                 c10 = [p[0] for p in pairs]
                 c1 = [p[1] for p in pairs]
                 cpe = [round(area_cpe(p[1], p[0], area), 4) for p in pairs]
                 q = q_at(ze)
-                w = [q * (c - ci) for c in cpe for ci in cpis] if q is not None else []
+                ok = q is not None and qi is not None
+                w = [q * c - qi * ci for c in cpe for ci in cpis] if ok else []
                 return Zone(surface, zone, round(u0, 4), round(u1, 4), round(v0, 4), round(v1, 4),
                             round(ze, 3), None if q is None else round(q, 1), c10, c1, cpe, cpis,
-                            round(max(w), 1) if w else None, round(min(w), 1) if w else None, label)
+                            round(max(w), 1) if w else None, round(min(w), 1) if w else None, label,
+                            round(zi, 3), None if qi is None else round(qi, 1))
 
             zones: List[Zone] = []
             h_d = h / dd
             if h_d > 5:
-                d.issue("outside_scope", "h/d = %.2f is above 5, the limit of Table 7.1. Values for h/d = 5 "
-                        "are used; overall loading needs 7.6 to 7.8 and 7.9.2." % h_d, "%s 7.2.2(3)" % REF)
+                d.issue("check", "h/d = %.2f is above 5. Table 7.1 values for h/d = 5 are used for the zones; "
+                        "overall loading needs 7.6 to 7.8 and 7.9.2 (Table 7.1 NOTE 2)." % h_d, "%s Table 7.1" % REF)
             wall = self._wall_cpe(h_d)
             d.add("h/d", "Aspect ratio for Table 7.1", round(h_d, 3), "-", "", "%s Table 7.1" % REF)
             if not self.a.cpe_tables_checked:

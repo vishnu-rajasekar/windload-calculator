@@ -10,6 +10,11 @@ SITE = {"vb0": {"value": 25, "unit": "m/s", "source": "stated"},
 MASS = {"id": "M1", "footprint": [rectangle(0, 0, 30, 12)], "floors": 15, "height_m": 45}
 
 
+def test_root_points_to_the_app():
+    r = client.get("/")
+    assert r.status_code == 200 and "127.0.0.1:5180" in r.text
+
+
 def test_codes_lists_forms_and_planned():
     r = client.get("/api/codes").json()
     keys = [c["key"] for c in r["available"]]
@@ -39,3 +44,21 @@ def test_study_and_panels():
 
 def test_unknown_code_is_404():
     assert client.post("/api/profile", json={"code": "XX/YY", "values": {}}).status_code == 404
+
+
+def test_land_cover_failure_is_not_read_as_sea(monkeypatch):
+    # Codex review case: a server error for a land tile must not become class 0 (water).
+    import pytest
+    import rasterio
+
+    from windcalc.site import infer
+
+    def broken(*a, **k):
+        raise rasterio.errors.RasterioIOError("HTTP response code: 503")
+
+    monkeypatch.setattr(rasterio, "open", broken)
+    monkeypatch.setattr(infer, "_tile_status", lambda url: 503)
+    with pytest.raises(rasterio.errors.RasterioIOError):
+        infer.sample_landcover([(51.5, -0.12)])
+    monkeypatch.setattr(infer, "_tile_status", lambda url: 404)
+    assert list(infer.sample_landcover([(0.0, -30.0)])) == [0]

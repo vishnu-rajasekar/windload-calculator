@@ -83,6 +83,8 @@ class Zone:
     w_max: Optional[float]  # most positive net pressure (towards the surface), Pa
     w_min: Optional[float]  # most negative net pressure (away from the surface), Pa
     label: str = ""
+    zi: Optional[float] = None  # reference height for internal pressure, m above the base
+    qi: Optional[float] = None  # velocity pressure at zi, Pa
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

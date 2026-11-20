@@ -16,6 +16,10 @@ Response, main fields:
 - envelope cell: `surface`, extents, `w_max`, `w_min`, `governs_max`, `governs_min` (for example "wind from 270, zone A"), `polygon`.
 - `issues[]`: `missing`, `outside_scope`, `check`, `info`, each with a plain message.
 
+## `POST /api/maps/lookup`
+
+Inputs read from map layers at a site, for one code form. Request: `{"lat", "lon", "code"}`. Response: `values` (code input key to `{value, unit, source, note}`, source `inferred` or `missing`), `issues`, and `layers[]` (each layer read, with `how` the value was found). Put the values into a study's `values` unless the user typed their own. `GET /api/maps` lists the layers on the machine. Format: [MAP_LAYERS.md](MAP_LAYERS.md).
+
 ## `POST /api/panels` -> `windcalc.panels/0.1`
 
 What CurtainWallFrameSizer calls. Same request as a study, plus:

@@ -17,6 +17,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from ...paths import licensed_dir
+
 # EN 1991-1-4 Table 4.1: terrain category -> (z0 m, zmin m). zmax = 200 m.
 TERRAIN_CEN: Dict[str, Tuple[float, float]] = {
     "0": (0.003, 1.0),
@@ -96,12 +98,6 @@ ANNEXES = {a.code: a for a in (CEN, UK)}
 
 
 # ------------------------------------------------------------------ licensed chart data
-
-
-def licensed_dir() -> str:
-    here = os.path.dirname(os.path.abspath(__file__))
-    default = os.path.normpath(os.path.join(here, "..", "..", "..", "..", "data", "licensed"))
-    return os.environ.get("WINDCALC_LICENSED_DIR", default)
 
 
 def load_licensed(name: str) -> Optional[dict]:

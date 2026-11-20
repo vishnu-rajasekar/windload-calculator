@@ -11,14 +11,30 @@ from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
-from .. import METHOD_VERSION, __version__
+from .. import METHOD_VERSION, __version__, coverage
 from ..codes import PLANNED, available, get_code
 from ..codes.base import ZoneOptions
 from ..massing import Edit, Mass
 from ..study import panel_pressure, run_study
 from ..values import SOURCES, Value
+
+# The site extras (httpx, numpy, rasterio, shapely, pyproj) are imported once here, not inside request
+# handlers: two requests importing numpy at the same moment break it for the life of the process.
+try:
+    from ..site import auto_maps, countries, geocode, infer, maps
+    SITE_ERROR = ""
+except ImportError as _err:
+    auto_maps = countries = geocode = infer = maps = None  # type: ignore[assignment]
+    SITE_ERROR = "this needs the site extras: pip install windcalc[site] (%s)" % _err
+
+
+def _need(module):
+    if module is None:
+        raise HTTPException(501, SITE_ERROR)
+    return module
 
 app = FastAPI(title="windcalc", version=__version__)
 app.add_middleware(
@@ -100,6 +116,17 @@ class InferIn(BaseModel):
     lon: float = Field(..., ge=-180, le=180)
 
 
+class MapLookupIn(InferIn):
+    code: str = "EN1991-1-4/CEN"
+
+
+class MapImportIn(BaseModel):
+    layer: Dict[str, Any]  # GeoJSON FeatureCollection, for example exported from QGIS
+    meta: Dict[str, Any] = {}  # merged over the file's own "windcalc" block
+    folder: Literal["licensed", "open"] = "licensed"
+    replace: bool = False
+
+
 def _site(values: Dict[str, ValueIn]) -> Dict[str, Value]:
     return {k: Value(v.value, v.unit, v.source, v.note) for k, v in values.items()}
 
@@ -109,6 +136,21 @@ def _code(key: str):
         return get_code(key)
     except KeyError as err:
         raise HTTPException(404, str(err)) from None
+
+
+ROOT_PAGE = """<!doctype html><meta charset="utf-8"><title>windcalc API</title>
+<body style="font:15px system-ui;margin:40px;max-width:560px;line-height:1.5">
+<h1 style="font-size:20px">windcalc API</h1>
+<p>This is the calculation service. It has no pages of its own.</p>
+<p>The app runs separately: <code>cd web && npm run dev</code>, then open
+<a href="http://127.0.0.1:5180">http://127.0.0.1:5180</a>.</p>
+<p>API reference: <a href="/docs">/docs</a>. Health check: <a href="/api/health">/api/health</a>.</p>
+</body>"""
+
+
+@app.get("/", include_in_schema=False, response_class=HTMLResponse)
+def root() -> str:
+    return ROOT_PAGE
 
 
 @app.get("/api/health")
@@ -157,22 +199,115 @@ def panels(req: PanelsIn) -> Dict[str, Any]:
 
 @app.post("/api/site/infer")
 def site_infer(req: InferIn) -> Dict[str, Any]:
+    return _need(infer).infer_site(req.lat, req.lon)
+
+
+def _maps():
+    """The map layer module, after the automatic layers (France, Germany) are made. Needs the site extras."""
+    failed = [{"file": pid, "errors": [why]} for pid, why in _need(auto_maps).ensure().items() if why]
+    return _need(maps), failed
+
+
+@app.get("/api/maps")
+def maps_list() -> Dict[str, Any]:
+    """Map layers on this machine (wind today; seismic and snow use the same format)."""
+    m, failed = _maps()
+    layers, problems = m.load_layers()
+    return {"layers": [x.describe() for x in layers], "problems": failed + problems,
+            "folders": {f: m.folder_label(f) for f in m.FOLDERS}}
+
+
+@app.get("/api/maps/{layer_id}")
+def maps_get(layer_id: str) -> Dict[str, Any]:
+    layer = _maps()[0].find_layer(layer_id)
+    if layer is None:
+        raise HTTPException(404, "no map layer %r" % layer_id)
+    return layer.doc
+
+
+@app.delete("/api/maps/{layer_id}")
+def maps_delete(layer_id: str) -> Dict[str, Any]:
+    m = _maps()[0]
     try:
-        from ..site.infer import infer_site
-    except ImportError as err:
-        raise HTTPException(501, "site inference needs: pip install windcalc[site] (%s)" % err) from None
-    return infer_site(req.lat, req.lon)
+        if not m.delete_layer(layer_id):
+            raise HTTPException(404, "no map layer %r" % layer_id)
+    except m.LayerError as err:
+        raise HTTPException(400, "; ".join(err.errors)) from None
+    return {"deleted": layer_id}
+
+
+@app.post("/api/maps/lookup")
+def maps_lookup(req: MapLookupIn) -> Dict[str, Any]:
+    """Inputs read from map layers at a site, for one code form."""
+    _code(req.code)
+    return _maps()[0].lookup_site(req.code, req.lat, req.lon)
+
+
+@app.post("/api/maps/import")
+def maps_import(req: MapImportIn) -> Dict[str, Any]:
+    """Check a layer and save it. Licensed maps go to data/licensed/maps, which git ignores."""
+    m = _maps()[0]
+    doc = dict(req.layer)
+    meta = {**(doc.get("windcalc") or {}), **req.meta, "schema": m.SCHEMA}
+    doc["windcalc"] = meta
+    problems = []
+    known = {c.key: c for c in available()}
+    planned = {p["key"] for p in PLANNED}
+    for key in meta.get("codes") or []:
+        if key in known:
+            params = {p.key: p for p in known[key].parameters()}
+            p = params.get(meta.get("parameter", ""))
+            if p is None or p.kind != "number":
+                problems.append("%s has no number input %r (it has: %s)" % (
+                    key, meta.get("parameter"), ", ".join(k for k, x in params.items() if x.kind == "number")))
+        elif key not in planned:
+            problems.append("unknown code %r" % key)
+    if problems:
+        raise HTTPException(422, "; ".join(problems))
+    try:
+        layer = m.save_layer(doc, req.folder, req.replace)
+    except m.LayerError as err:
+        raise HTTPException(422, "; ".join(err.errors)) from None
+    return layer.describe()
+
+
+def _locator():
+    """Places a map layer in countries from its geometry, if the site extras are installed."""
+    if countries is None:
+        return None
+
+    def locate(points):
+        try:
+            return countries.locate(points)
+        except Exception:  # offline: the layer is placed by the codes it serves only
+            return []
+
+    return locate
+
+
+@app.get("/api/coverage")
+def coverage_status() -> Dict[str, Any]:
+    """What the tool can do in each country: wind code, wind map layers, site data, seismic."""
+    layers, _ = _maps()[0].load_layers()
+    locate = _locator()
+    return coverage.build(layers, {x.id: coverage.layer_countries(x, locate) for x in layers})
+
+
+@app.get("/api/coverage/countries", response_class=FileResponse)
+def coverage_countries():
+    """Country outlines (Natural Earth 1:50m, public domain) for the coverage map."""
+    try:
+        path = _need(countries).geojson_file()
+    except Exception as err:
+        raise HTTPException(502, "could not download country outlines: %s" % err) from None
+    return FileResponse(path, media_type="application/geo+json", headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/api/geocode/search")
 def geocode_search(q: str) -> List[Dict[str, Any]]:
-    from ..site.geocode import search
-
-    return search(q)
+    return _need(geocode).search(q)
 
 
 @app.get("/api/geocode/reverse")
 def geocode_reverse(lat: float, lon: float) -> Dict[str, Any]:
-    from ..site.geocode import reverse
-
-    return reverse(lat, lon)
+    return _need(geocode).reverse(lat, lon)
